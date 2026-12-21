@@ -32,6 +32,7 @@ h1 span{color:var(--acc)}
 .cap h2{font:600 26px/1.1 "Space Grotesk",sans-serif;margin:0}
 .cap p{color:var(--dim);margin:0;max-width:340px}
 .cap input{width:min(320px,100%);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:16px}
+.big[hidden]{display:none!important}
 .big{background:var(--acc);color:#03080f;border:0;border-radius:30px;min-height:54px;padding:0 30px;font:600 18px "Space Grotesk",sans-serif}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -46,6 +47,7 @@ h1 span{color:var(--acc)}
 </div>
 <div id="oido"></div>
 <div id="resp"></div>
+<div style="text-align:center;padding:0 20px 10px"><a id="accion" class="big" hidden style="display:inline-grid;place-items:center;text-decoration:none;min-height:48px;font-size:16px" target="_blank" rel="noopener"></a></div>
 <div id="avisoVoz" style="text-align:center;font-size:13px;color:#ff8fa8;padding:0 20px 8px"></div>
 
 <div class="cap" id="inicio">
@@ -157,10 +159,22 @@ async function preguntar(t){
     hist.push({role:'assistant',content:d.texto});guardar();
     $('resp').textContent=d.texto;ocupado=false;
     await hablar(d.texto);
+    if(d.accion&&d.accion.url){ejecutar(d.accion);return}
   }catch(e){hist.pop();ocupado=false;$('resp').textContent='Algo falló: '+e.message;await hablar('Perdona, algo ha fallado.')}
   setEstado('idle');$('oido').textContent='';
   if(activo)setTimeout(escuchar,250);
 }
+
+/* ---------- Acciones ---------- */
+function ejecutar(a){
+  setEstado('idle');$('oido').textContent='';
+  const b=$('accion');b.textContent=a.etiqueta||'Abrir';b.href=a.url;b.hidden=false;
+  if(a.web)return; /* una web se abre con el botón para no cerrar Alfred */
+  activo=false;
+  setTimeout(()=>{location.href=a.url},150);
+}
+$('accion').addEventListener('click',()=>{$('accion').hidden=true});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!activo&&estado==='idle')setEstado('idle','Toca el orbe para seguir hablando')});
 
 /* ---------- Controles ---------- */
 cv.addEventListener('click',()=>{

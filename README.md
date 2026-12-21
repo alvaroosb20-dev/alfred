@@ -30,3 +30,16 @@ App Atajos → Nuevo atajo → acción **Abrir URL** con la dirección de tu Alf
 - Toca el orbe para pausar o reanudar la escucha y para cortarle mientras habla.
 - Para una voz mejor: Ajustes → Accesibilidad → Contenido leído → Voces → Español (España) → descarga «Jorge (mejorada)».
 - Modelo por defecto: `claude-sonnet-5-5`. Se puede cambiar con la variable `ALFRED_MODELO`.
+
+## Acciones por voz
+
+Alfred puede abrir apps (WhatsApp, Instagram, TikTok, YouTube, Spotify, Gmail, Mapas, Calendario…), llamar a un número, preparar un WhatsApp, llevarte a un sitio en Mapas, abrir webs y ejecutar tus atajos de la app Atajos.
+
+Atajos que entiende (créalos en la app Atajos con estos nombres exactos, usando «Entrada del atajo»):
+
+- **Alfred Alarma**: crea una alarma a la hora recibida.
+- **Alfred Temporizador**: inicia un temporizador de los minutos recibidos.
+- **Alfred Recordatorio**: añade un recordatorio con el texto recibido.
+- **Alfred Llamar**: busca el contacto por nombre y lo llama.
+
+También puedes decirle «ejecuta el atajo X» con cualquier otro atajo tuyo.
