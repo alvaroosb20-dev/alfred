@@ -1,4 +1,5 @@
 import { correoActivo, buscarCorreos, leerCorreo } from '../lib/correo.js';
+import { transcribirAudio } from '../lib/oido.js';
 
 // Alfred — cerebro en el servidor (Vercel). La clave de Anthropic nunca llega al móvil.
 // Variables de entorno en Vercel:
@@ -82,6 +83,16 @@ export default async function handler(req, res) {
     .filter(m => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
     .slice(-20)
     .map(m => ({ role: m.role, content: m.content.slice(0, 4000) }));
+  // Si llega audio, se transcribe aquí mismo (ahorra un viaje del móvil al servidor)
+  let oido = null;
+  if (req.body?.audio) {
+    try { oido = await transcribirAudio(req.body.audio, String(req.body.tipo || 'audio/mp4')); }
+    catch (e) { return res.status(502).json({ error: 'No te he entendido: ' + e.message }); }
+    if (!oido || oido.replace(/[^\p{L}\p{N}]/gu, '').length < 2) return res.status(200).json({ oido: '', texto: '' });
+    mensajes.push({ role: 'user', content: oido });
+  }
+  // une mensajes seguidos del mismo rol
+  mensajes = mensajes.reduce((a, m) => { const u = a[a.length - 1]; if (u && u.role === m.role) u.content += '\n' + m.content; else a.push({ ...m }); return a; }, []);
   while (mensajes.length && mensajes[0].role !== 'user') mensajes.shift();
   if (!mensajes.length) return res.status(400).json({ error: 'Sin mensaje' });
 
@@ -101,8 +112,8 @@ export default async function handler(req, res) {
           'anthropic-version': '2023-06-01'
         },
         body: JSON.stringify({
-          model: process.env.ALFRED_MODELO || 'claude-sonnet-5-5',
-          max_tokens: 600,
+          model: process.env.ALFRED_MODELO || 'claude-haiku-5-5',
+          max_tokens: 450,
           system: `${SISTEMA}\nFecha y hora en Canarias: ${ahora}.`,
           messages: conversacion,
           tools: herramientas
@@ -119,7 +130,7 @@ export default async function handler(req, res) {
       const accionUso = usos.find(u => !ejecutoras[u.name]);
       if (accionUso) {
         const accion = accionDesde(accionUso);
-        return res.status(200).json({ texto: texto || (accion ? 'Hecho.' : 'No he podido hacerlo.'), accion });
+        return res.status(200).json({ oido, texto: texto || (accion ? 'Hecho.' : 'No he podido hacerlo.'), accion });
       }
       // Herramientas del servidor (correo): se ejecutan y Claude sigue.
       if (usos.length) {
@@ -142,9 +153,9 @@ export default async function handler(req, res) {
         conversacion.push({ role: 'user', content: resultados });
         continue;
       }
-      return res.status(200).json({ texto: texto || 'No tengo respuesta para eso.', accion: null });
+      return res.status(200).json({ oido, texto: texto || 'No tengo respuesta para eso.', accion: null });
     }
-    return res.status(200).json({ texto: 'Me he liado buscando. Pregúntamelo de otra forma.', accion: null });
+    return res.status(200).json({ oido, texto: 'Me he liado buscando. Pregúntamelo de otra forma.', accion: null });
   } catch (e) {
     return res.status(502).json({ error: 'No pude contactar con Claude' });
   }

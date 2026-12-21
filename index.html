@@ -112,22 +112,26 @@ let realista=true,urlAudio=null;
 const SILENCIO='data:audio/mp3;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4Ljc2LjEwMAAAAAAAAAAAAAAA//tQxAADB8AhSmxhIIEVCSiJrDCQBTcu3UrAIwUdkRgQbFAZC1CQEwTJ9mjRvBA4UOLD8nKVOWfh+UlK3z/177OXrfOdKl7pyn3Xf//WreyTRUoAWgBgkOAGbZHBgG1OF6zM82DWbZaUmMBptgQhGjsyYqc9ae9XFz280948NMBWInljyzsNRFLPWdnZGWrddDsjK1unuSrVN9jJsK8KuQtQCtMBjCEtImISdNKJOopIpBFpNSMbIHCSRpRR5iakjTiyzLhchUUBwCgyKiweBv/7UsQbg8isVNoMPMjAAAA0gAAABEVFGmgqK////9bP/6XCykxBTUUzLjEwMKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
 function desbloquearAudio(){try{player.src=SILENCIO;const p=player.play();p&&p.catch(()=>{})}catch(e){}}
 function avisoVoz(m){$('avisoVoz').textContent=m?'Voz realista: '+m:''}
+async function hablarPost(t){ /* respaldo: pide el audio entero y muestra el error si lo hay */
+  let r;
+  try{r=await fetch('/api/voz',{method:'POST',headers:{'content-type':'application/json','x-alfred-clave':clave},body:JSON.stringify({texto:t})})}
+  catch(e){avisoVoz('no conecta con /api/voz');return vozIphone(t)}
+  if(r.status===501){realista=false;avisoVoz('falta ELEVENLABS_API_KEY en Vercel');return vozIphone(t)}
+  if(!r.ok){let m='error '+r.status;try{const d=await r.json();if(d.error)m=d.error}catch(e){}avisoVoz(m);return vozIphone(t)}
+  try{
+    const b=await r.blob();if(urlAudio)URL.revokeObjectURL(urlAudio);urlAudio=URL.createObjectURL(b);
+    await reproducir(urlAudio);avisoVoz('');
+  }catch(e){avisoVoz('el iPhone bloqueó el audio');return vozIphone(t)}
+}
+function reproducir(src){return new Promise((res,rej)=>{
+  player.onended=()=>res();player.onerror=()=>rej(new Error('audio'));player.onpause=()=>{if(!player.ended)res()};
+  player.src=src;player.play().catch(rej);
+})}
 async function hablar(t){
-  if(realista){
-    let r;
-    try{
-      setEstado('hablando');
-      r=await fetch('/api/voz',{method:'POST',headers:{'content-type':'application/json','x-alfred-clave':clave},body:JSON.stringify({texto:t})});
-    }catch(e){avisoVoz('no conecta con /api/voz');return vozIphone(t)}
-    if(r.status===501){realista=false;avisoVoz('falta ELEVENLABS_API_KEY en Vercel (o no hiciste Redeploy)');return vozIphone(t)}
-    if(!r.ok){let m='error '+r.status;try{const d=await r.json();if(d.error)m=d.error}catch(e){}avisoVoz(m);return vozIphone(t)}
-    try{
-      const b=await r.blob();if(urlAudio)URL.revokeObjectURL(urlAudio);urlAudio=URL.createObjectURL(b);
-      await new Promise((res,rej)=>{player.onended=()=>res();player.onerror=()=>rej(new Error('audio no válido'));player.onpause=()=>{if(!player.ended)res()};player.src=urlAudio;player.play().catch(rej)});
-      avisoVoz('');return;
-    }catch(e){avisoVoz('el iPhone bloqueó el audio ('+(e&&e.name||e&&e.message||'error')+')');return vozIphone(t)}
-  }
-  return vozIphone(t);
+  if(!realista)return vozIphone(t);
+  setEstado('hablando');
+  try{await reproducir('/api/voz?t='+encodeURIComponent(t.slice(0,1500))+'&k='+encodeURIComponent(clave));avisoVoz('')}
+  catch(e){return hablarPost(t)}
 }
 function callar(){try{player.pause()}catch(e){}SS&&SS.cancel()}
 
@@ -167,7 +171,7 @@ function vigilar(){
     ampT=Math.max(ampT,Math.min(0.25,nivel*3));
     if(nivel>umbral){if(!hablo&&!inicioVoz)inicioVoz=ahora;if(!hablo&&ahora-inicioVoz>180){hablo=true;$('oido').textContent='…'}ultimaVoz=ahora}
     else{inicioVoz=0;if(!hablo)piso=piso*0.97+nivel*0.03}
-    if(hablo&&(ahora-ultimaVoz>1100||ahora-inicioGrab>20000))terminarFrase();
+    if(hablo&&(ahora-ultimaVoz>750||ahora-inicioGrab>20000))terminarFrase();
     else if(!hablo&&ahora-inicioGrab>15000)nuevaGrabacion(); /* descarta silencio largo */
   }
   setTimeout(vigilar,50);
@@ -179,16 +183,10 @@ function terminarFrase(){
   grab=null;
 }
 async function transcribir(blob){
-  try{
-    const b64=await new Promise((ok,ko)=>{const fr=new FileReader();fr.onload=()=>ok(String(fr.result).split(',')[1]||'');fr.onerror=ko;fr.readAsDataURL(blob)});
-    const r=await fetch('/api/oido',{method:'POST',headers:{'content-type':'application/json','x-alfred-clave':clave},body:JSON.stringify({audio:b64,tipo:blob.type})});
-    if(r.status===401){activo=false;setEstado('idle','Falta la clave');$('login').hidden=false;return}
-    const d=await r.json().catch(()=>({}));
-    if(!r.ok){$('resp').textContent='No te he entendido: '+(d.error||r.status);setEstado('idle');escuchar();return}
-    const t=(d.texto||'').trim();
-    if(!t||t.length<2){setEstado('idle');escuchar();return}
-    $('oido').textContent=t;preguntar(t);
-  }catch(e){$('resp').textContent='No te he entendido: sin conexión';setEstado('idle');escuchar()}
+  let b64='';
+  try{b64=await new Promise((ok,ko)=>{const fr=new FileReader();fr.onload=()=>ok(String(fr.result).split(',')[1]||'');fr.onerror=ko;fr.readAsDataURL(blob)})}catch(e){}
+  if(!b64){setEstado('idle');escuchar();return}
+  responder({audio:b64,tipo:blob.type},null);
 }
 function escuchar(){
   if(ocupado||!activo)return;
@@ -201,29 +199,32 @@ function pararMic(){activo=false;try{grab&&grab.state!=='inactive'&&grab.stop()}
 /* ---------- Cerebro ---------- */
 let clave='';try{clave=localStorage.getItem('alfred_clave')||''}catch(e){}
 let ctrl=null;
-async function preguntar(t){
-  ocupado=true;setEstado('pensando');
-  hist.push({role:'user',content:t});$('resp').textContent='';avisoVoz('');
+function preguntar(t){responder(null,t)}
+async function responder(audio,t){
+  ocupado=true;setEstado('pensando');$('resp').textContent='';avisoVoz('');
+  const cuerpo=audio?{...audio,mensajes:hist}:{mensajes:[...hist,{role:'user',content:t}]};
   ctrl=new AbortController();const corte=setTimeout(()=>ctrl.abort('tiempo'),35000);
   let d=null,fallo='';
   try{
-    const r=await fetch('/api/chat',{method:'POST',signal:ctrl.signal,headers:{'content-type':'application/json','x-alfred-clave':clave},body:JSON.stringify({mensajes:hist})});
-    if(r.status===401){hist.pop();ocupado=false;activo=false;setEstado('idle','Falta la clave');$('login').hidden=false;clearTimeout(corte);return}
+    const r=await fetch('/api/chat',{method:'POST',signal:ctrl.signal,headers:{'content-type':'application/json','x-alfred-clave':clave},body:JSON.stringify(cuerpo)});
+    if(r.status===401){ocupado=false;activo=false;setEstado('idle','Falta la clave');$('login').hidden=false;clearTimeout(corte);return}
     let j={};try{j=await r.json()}catch(e){j={error:'respuesta no válida del servidor ('+r.status+')'}}
     if(!r.ok)fallo=j.error||('error '+r.status);else d=j;
   }catch(e){fallo=ctrl.signal.aborted?(ctrl.signal.reason==='cancelado'?'':'ha tardado demasiado'):'sin conexión'}
   clearTimeout(corte);ctrl=null;ocupado=false;
   if(!d){
-    hist.pop();
     if(fallo){$('resp').textContent='Algo falló: '+fallo;await hablar('Perdona, '+(fallo==='ha tardado demasiado'?'he tardado demasiado. Repítemelo.':'algo ha fallado.'))}
-    setEstado('idle');$('oido').textContent='';if(activo)setTimeout(escuchar,250);return;
+    setEstado('idle');$('oido').textContent='';if(activo)setTimeout(escuchar,150);return;
   }
-  hist.push({role:'assistant',content:d.texto});guardar();
+  const dicho=audio?(d.oido||''):t;
+  if(!dicho||!d.texto){setEstado('idle');if(activo)escuchar();return} /* ruido: sigue escuchando */
+  $('oido').textContent=dicho;
+  hist.push({role:'user',content:dicho},{role:'assistant',content:d.texto});guardar();
   $('resp').textContent=d.texto;
   await hablar(d.texto);
   if(d.accion&&d.accion.url){ejecutar(d.accion);return}
   setEstado('idle');$('oido').textContent='';
-  if(activo)setTimeout(escuchar,250);
+  if(activo)setTimeout(escuchar,150);
 }
 
 /* ---------- Acciones ---------- */
