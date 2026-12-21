@@ -48,6 +48,7 @@ h1 span{color:var(--acc)}
 </div>
 <div id="oido"></div>
 <div id="resp"></div>
+<div id="avisoVoz" style="text-align:center;font-size:13px;color:#ff8fa8;padding:0 20px 8px"></div>
 
 <div class="cap" id="inicio">
   <h2>Alfred</h2>
@@ -112,17 +113,21 @@ const player=new Audio();player.playsInline=true;
 let realista=true,urlAudio=null;
 const SILENCIO='data:audio/mp3;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4Ljc2LjEwMAAAAAAAAAAAAAAA//tQxAADB8AhSmxhIIEVCSiJrDCQBTcu3UrAIwUdkRgQbFAZC1CQEwTJ9mjRvBA4UOLD8nKVOWfh+UlK3z/177OXrfOdKl7pyn3Xf//WreyTRUoAWgBgkOAGbZHBgG1OF6zM82DWbZaUmMBptgQhGjsyYqc9ae9XFz280948NMBWInljyzsNRFLPWdnZGWrddDsjK1unuSrVN9jJsK8KuQtQCtMBjCEtImISdNKJOopIpBFpNSMbIHCSRpRR5iakjTiyzLhchUUBwCgyKiweBv/7UsQbg8isVNoMPMjAAAA0gAAABEVFGmgqK////9bP/6XCykxBTUUzLjEwMKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
 function desbloquearAudio(){try{player.src=SILENCIO;const p=player.play();p&&p.catch(()=>{})}catch(e){}}
+function avisoVoz(m){$('avisoVoz').textContent=m?'Voz realista: '+m:''}
 async function hablar(t){
   if(realista){
+    let r;
     try{
       setEstado('hablando');
-      const r=await fetch('/api/voz',{method:'POST',headers:{'content-type':'application/json','x-alfred-clave':clave},body:JSON.stringify({texto:t})});
-      if(r.status===501){realista=false;return vozIphone(t)}
-      if(!r.ok)throw new Error('voz');
+      r=await fetch('/api/voz',{method:'POST',headers:{'content-type':'application/json','x-alfred-clave':clave},body:JSON.stringify({texto:t})});
+    }catch(e){avisoVoz('no conecta con /api/voz');return vozIphone(t)}
+    if(r.status===501){realista=false;avisoVoz('falta ELEVENLABS_API_KEY en Vercel (o no hiciste Redeploy)');return vozIphone(t)}
+    if(!r.ok){let m='error '+r.status;try{const d=await r.json();if(d.error)m=d.error}catch(e){}avisoVoz(m);return vozIphone(t)}
+    try{
       const b=await r.blob();if(urlAudio)URL.revokeObjectURL(urlAudio);urlAudio=URL.createObjectURL(b);
-      await new Promise((res,rej)=>{player.onended=()=>res();player.onerror=()=>rej();player.onpause=()=>{if(!player.ended)res()};player.src=urlAudio;player.play().catch(rej)});
-      return;
-    }catch(e){return vozIphone(t)}
+      await new Promise((res,rej)=>{player.onended=()=>res();player.onerror=()=>rej(new Error('audio no válido'));player.onpause=()=>{if(!player.ended)res()};player.src=urlAudio;player.play().catch(rej)});
+      avisoVoz('');return;
+    }catch(e){avisoVoz('el iPhone bloqueó el audio ('+(e&&e.name||e&&e.message||'error')+')');return vozIphone(t)}
   }
   return vozIphone(t);
 }
