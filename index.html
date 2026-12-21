@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Alfred</title>
+<meta name="theme-color" content="#03080f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Alfred">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="/icon-512.png">
+<link rel="manifest" href="/manifest.json">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#03080f;--ink:#e6f3ff;--dim:#7d97ad;--acc:#38b6ff;--line:#12263a;--card:#07121e}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:radial-gradient(120% 70% at 50% 34%,#0a2238 0%,var(--bg) 62%);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow:hidden;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);-webkit-user-select:none;user-select:none}
+button,select,input{font:inherit;color:inherit}
+header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px 0}
+h1{font:600 22px/1 "Space Grotesk",sans-serif;margin:0}
+h1 span{color:var(--acc)}
+.tog{background:var(--card);border:1px solid var(--line);border-radius:22px;min-height:40px;padding:0 12px;font-size:14px;color:var(--dim)}
+.stage{position:relative;flex:1;display:grid;place-items:center;min-height:0}
+#orb{width:100%;height:100%;display:block}
+#estado{position:absolute;bottom:10px;left:0;right:0;text-align:center;font:500 16px "Space Grotesk",sans-serif;color:var(--dim)}
+#oido,#resp{padding:0 24px;text-align:center;max-width:640px;margin:0 auto;width:100%}
+#oido{font-size:17px;min-height:26px;color:#9fd8ff}
+#resp{font-size:17px;min-height:80px;max-height:28vh;overflow-y:auto;padding-bottom:18px}
+.cap{position:fixed;inset:0;z-index:9;background:rgba(3,8,15,.82);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}
+.cap[hidden]{display:none}
+.cap h2{font:600 26px/1.1 "Space Grotesk",sans-serif;margin:0}
+.cap p{color:var(--dim);margin:0;max-width:340px}
+.cap input{width:min(320px,100%);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:16px}
+.big{background:var(--acc);color:#03080f;border:0;border-radius:30px;min-height:54px;padding:0 30px;font:600 18px "Space Grotesk",sans-serif}
+#vsel{background:var(--card);border:1px solid var(--line);border-radius:12px;min-height:40px;padding:0 8px;font-size:14px;max-width:46vw}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Alfred<span>.</span></h1>
+  <select id="vsel" aria-label="Voz"></select>
+</header>
+<div class="stage">
+  <canvas id="orb" aria-hidden="true"></canvas>
+  <div id="estado">…</div>
+</div>
+<div id="oido"></div>
+<div id="resp"></div>
+
+<div class="cap" id="inicio">
+  <h2>Alfred</h2>
+  <p>Toca para empezar. Después solo tienes que hablar: te escucha, te responde y vuelve a escucharte.</p>
+  <button class="big" id="empezar">Empezar</button>
+</div>
+<div class="cap" id="login" hidden>
+  <h2>Clave de Alfred</h2>
+  <p>La contraseña que pusiste en Vercel como ALFRED_CLAVE.</p>
+  <input id="clave" type="password" autocomplete="current-password">
+  <button class="big" id="guardarClave">Entrar</button>
+</div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+let estado='idle',amp=0,ampT=0,activo=false,ocupado=false,hist=[];
+try{hist=JSON.parse(localStorage.getItem('alfred_hist')||'[]')}catch(e){}
+const guardar=()=>{hist=hist.slice(-20);try{localStorage.setItem('alfred_hist',JSON.stringify(hist))}catch(e){}};
+
+/* ---------- Orbe ---------- */
+const cv=$('orb'),ctx=cv.getContext('2d'),N=700,P=[];
+for(let i=0;i<N;i++){const y=1-(i/(N-1))*2,r=Math.sqrt(1-y*y),t=i*2.399963;P.push([Math.cos(t)*r,y,Math.sin(t)*r,Math.random()*6.28])}
+const COL={idle:[56,182,255],escuchando:[90,235,255],pensando:[120,150,255],hablando:[175,228,255]};
+let col=[56,182,255],W=0,H=0,dpr=1,rot=0,tm=0;
+new ResizeObserver(()=>{dpr=Math.min(2,devicePixelRatio||1);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr}).observe(cv);
+function frame(){
+  tm+=0.016;const tg=COL[estado]||COL.idle;for(let k=0;k<3;k++)col[k]+=(tg[k]-col[k])*0.08;
+  const base=estado==='hablando'?0.18+0.14*Math.abs(Math.sin(tm*9)*Math.sin(tm*3.7)):estado==='escuchando'?0.07+ampT:estado==='pensando'?0.06:0.03;
+  ampT*=0.9;amp+=(base-amp)*0.15;rot+=estado==='pensando'?0.02:0.006;
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
+  const cx=W/2,cy=H/2,R=Math.min(W,H)*0.3,c=`${col[0]|0},${col[1]|0},${col[2]|0}`;
+  const g=ctx.createRadialGradient(cx,cy,0,cx,cy,R*1.9);g.addColorStop(0,`rgba(${c},${0.22+amp})`);g.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.fillStyle=g;ctx.beginPath();ctx.arc(cx,cy,R*1.9,0,6.29);ctx.fill();
+  const cr=Math.cos(rot),sr=Math.sin(rot),ct=Math.cos(.35),st=Math.sin(.35);
+  for(const p of P){const x=p[0]*cr-p[2]*sr,z=p[0]*sr+p[2]*cr,y=p[1],y2=y*ct-z*st,z2=y*st+z*ct,w=1+amp*Math.sin(tm*4+p[3]+y*3),s=(z2+2)/3;
+    ctx.fillStyle=`rgba(${c},${0.15+s*0.8})`;ctx.fillRect(cx+x*R*w,cy+y2*R*w,1.1+s*1.6,1.1+s*1.6)}
+  ctx.strokeStyle=`rgba(${c},0.35)`;
+  for(let k=0;k<2;k++){ctx.beginPath();ctx.ellipse(cx,cy,R*(1.35+k*.18+amp*.6),R*(.28+k*.06),rot*(k?-1.3:1)+k,0,6.29);ctx.stroke()}
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+const TXT={idle:'Toca el orbe para hablar',escuchando:'Te escucho…',pensando:'Pensando…',hablando:'Hablando… (toca para cortar)'};
+function setEstado(e,t){estado=e;$('estado').textContent=t||TXT[e]}
+
+/* ---------- Voz (hablar) ---------- */
+const SS=window.speechSynthesis;
+const vocesES=()=>SS?SS.getVoices().filter(v=>/^es/i.test(v.lang)):[];
+let vsel='';try{vsel=localStorage.getItem('alfred_voz')||''}catch(e){}
+function llenarVoces(){const s=$('vsel'),vs=vocesES();if(!vs.length)return;
+  if(!vs.some(v=>v.name===vsel)){const j=vs.find(v=>/Jorge/i.test(v.name)&&/Mejorad|Enhanced|Premium/i.test(v.name))||vs.find(v=>/Jorge/i.test(v.name))||vs.find(v=>v.lang==='es-ES')||vs[0];vsel=j.name}
+  s.textContent='';for(const v of vs)s.add(new Option(v.name+(v.lang==='es-ES'?'':' · '+v.lang),v.name,false,v.name===vsel))}
+if(SS){llenarVoces();SS.onvoiceschanged=llenarVoces}
+$('vsel').onchange=e=>{vsel=e.target.value;try{localStorage.setItem('alfred_voz',vsel)}catch(_){}hablar('A sus órdenes, Álvaro.')};
+function hablar(t){return new Promise(res=>{
+  if(!SS)return res();SS.cancel();
+  const u=new SpeechSynthesisUtterance(t);u.lang='es-ES';const v=vocesES().find(x=>x.name===vsel);if(v)u.voice=v;u.rate=1.03;
+  u.onend=u.onerror=()=>res();setEstado('hablando');SS.speak(u);
+})}
+
+/* ---------- Oído (escuchar) ---------- */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec=null,texto='';
+function escuchar(){
+  if(!SR){setEstado('idle','Este navegador no entiende la voz. Ábrelo en Safari.');return}
+  if(ocupado||estado==='escuchando')return;
+  texto='';$('oido').textContent='';
+  rec=new SR();rec.lang='es-ES';rec.interimResults=true;rec.continuous=false;
+  rec.onresult=e=>{let fin='',par='';for(const r of e.results)(r.isFinal?fin+=r[0].transcript:par+=r[0].transcript);texto=fin||texto;$('oido').textContent=(fin+' '+par).trim();ampT=0.12};
+  rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){activo=false;setEstado('idle','Permite el micrófono en Ajustes > Safari > Micrófono')}};
+  rec.onend=()=>{const t=(texto||$('oido').textContent).trim();
+    if(estado==='escuchando')setEstado('idle');
+    if(t)preguntar(t);else if(activo)setTimeout(escuchar,300)};
+  try{rec.start();setEstado('escuchando')}catch(e){setEstado('idle')}
+}
+
+/* ---------- Cerebro ---------- */
+let clave='';try{clave=localStorage.getItem('alfred_clave')||''}catch(e){}
+async function preguntar(t){
+  ocupado=true;setEstado('pensando');
+  hist.push({role:'user',content:t});$('resp').textContent='';
+  try{
+    const r=await fetch('/api/chat',{method:'POST',headers:{'content-type':'application/json','x-alfred-clave':clave},body:JSON.stringify({mensajes:hist})});
+    if(r.status===401){hist.pop();ocupado=false;activo=false;setEstado('idle','Falta la clave');$('login').hidden=false;return}
+    const d=await r.json();
+    if(!r.ok)throw new Error(d.error||'error');
+    hist.push({role:'assistant',content:d.texto});guardar();
+    $('resp').textContent=d.texto;ocupado=false;
+    await hablar(d.texto);
+  }catch(e){hist.pop();ocupado=false;$('resp').textContent='Algo falló: '+e.message;await hablar('Perdona, algo ha fallado.')}
+  setEstado('idle');$('oido').textContent='';
+  if(activo)setTimeout(escuchar,250);
+}
+
+/* ---------- Controles ---------- */
+cv.addEventListener('click',()=>{
+  if(estado==='hablando'){SS&&SS.cancel();return}
+  if(estado==='escuchando'){activo=false;try{rec.stop()}catch(e){}return}
+  activo=true;escuchar();
+});
+$('empezar').addEventListener('click',()=>{
+  $('inicio').hidden=true;activo=true;llenarVoces();
+  if(SS){const u=new SpeechSynthesisUtterance('A sus órdenes, Álvaro.');u.lang='es-ES';const v=vocesES().find(x=>x.name===vsel);if(v)u.voice=v;
+    u.onend=()=>{setEstado('idle');escuchar()};setEstado('hablando');SS.speak(u)}else escuchar();
+});
+$('guardarClave').addEventListener('click',()=>{clave=$('clave').value.trim();try{localStorage.setItem('alfred_clave',clave)}catch(e){}$('login').hidden=true;activo=true;escuchar()});
+setEstado('idle');
+}
+</script>
+</body>
+</html>
