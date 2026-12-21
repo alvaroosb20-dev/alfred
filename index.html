@@ -132,35 +132,45 @@ function callar(){try{player.pause()}catch(e){}SS&&SS.cancel()}
 
 /* ---------- Oído (escuchar) ---------- */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-let rec=null,texto='';
+let rec=null,texto='',silencio=null;
 function escuchar(){
   if(!SR){setEstado('idle','Este navegador no entiende la voz. Ábrelo en Safari.');return}
   if(ocupado||estado==='escuchando')return;
   texto='';$('oido').textContent='';
   rec=new SR();rec.lang='es-ES';rec.interimResults=true;rec.continuous=false;
-  rec.onresult=e=>{let fin='',par='';for(const r of e.results)(r.isFinal?fin+=r[0].transcript:par+=r[0].transcript);texto=fin||texto;$('oido').textContent=(fin+' '+par).trim();ampT=0.12};
+  rec.onresult=e=>{let fin='',par='';for(const r of e.results)(r.isFinal?fin+=r[0].transcript:par+=r[0].transcript);texto=fin||texto;$('oido').textContent=(fin+' '+par).trim();ampT=0.12;
+    clearTimeout(silencio);silencio=setTimeout(()=>{try{rec.stop()}catch(_){}},1400)};
   rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){activo=false;setEstado('idle','Permite el micrófono en Ajustes > Safari > Micrófono')}};
-  rec.onend=()=>{const t=(texto||$('oido').textContent).trim();
+  rec.onend=()=>{clearTimeout(silencio);const t=(texto||$('oido').textContent).trim();
     if(estado==='escuchando')setEstado('idle');
     if(t)preguntar(t);else if(activo)setTimeout(escuchar,300)};
-  try{rec.start();setEstado('escuchando')}catch(e){setEstado('idle')}
+  try{rec.start();setEstado('escuchando')}catch(e){setEstado('idle');if(activo)setTimeout(escuchar,800)}
 }
 
 /* ---------- Cerebro ---------- */
 let clave='';try{clave=localStorage.getItem('alfred_clave')||''}catch(e){}
+let ctrl=null;
 async function preguntar(t){
   ocupado=true;setEstado('pensando');
-  hist.push({role:'user',content:t});$('resp').textContent='';
+  hist.push({role:'user',content:t});$('resp').textContent='';avisoVoz('');
+  ctrl=new AbortController();const corte=setTimeout(()=>ctrl.abort('tiempo'),35000);
+  let d=null,fallo='';
   try{
-    const r=await fetch('/api/chat',{method:'POST',headers:{'content-type':'application/json','x-alfred-clave':clave},body:JSON.stringify({mensajes:hist})});
-    if(r.status===401){hist.pop();ocupado=false;activo=false;setEstado('idle','Falta la clave');$('login').hidden=false;return}
-    const d=await r.json();
-    if(!r.ok)throw new Error(d.error||'error');
-    hist.push({role:'assistant',content:d.texto});guardar();
-    $('resp').textContent=d.texto;ocupado=false;
-    await hablar(d.texto);
-    if(d.accion&&d.accion.url){ejecutar(d.accion);return}
-  }catch(e){hist.pop();ocupado=false;$('resp').textContent='Algo falló: '+e.message;await hablar('Perdona, algo ha fallado.')}
+    const r=await fetch('/api/chat',{method:'POST',signal:ctrl.signal,headers:{'content-type':'application/json','x-alfred-clave':clave},body:JSON.stringify({mensajes:hist})});
+    if(r.status===401){hist.pop();ocupado=false;activo=false;setEstado('idle','Falta la clave');$('login').hidden=false;clearTimeout(corte);return}
+    let j={};try{j=await r.json()}catch(e){j={error:'respuesta no válida del servidor ('+r.status+')'}}
+    if(!r.ok)fallo=j.error||('error '+r.status);else d=j;
+  }catch(e){fallo=ctrl.signal.aborted?(ctrl.signal.reason==='cancelado'?'':'ha tardado demasiado'):'sin conexión'}
+  clearTimeout(corte);ctrl=null;ocupado=false;
+  if(!d){
+    hist.pop();
+    if(fallo){$('resp').textContent='Algo falló: '+fallo;await hablar('Perdona, '+(fallo==='ha tardado demasiado'?'he tardado demasiado. Repítemelo.':'algo ha fallado.'))}
+    setEstado('idle');$('oido').textContent='';if(activo)setTimeout(escuchar,250);return;
+  }
+  hist.push({role:'assistant',content:d.texto});guardar();
+  $('resp').textContent=d.texto;
+  await hablar(d.texto);
+  if(d.accion&&d.accion.url){ejecutar(d.accion);return}
   setEstado('idle');$('oido').textContent='';
   if(activo)setTimeout(escuchar,250);
 }
@@ -179,6 +189,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 /* ---------- Controles ---------- */
 cv.addEventListener('click',()=>{
   if(estado==='hablando'){callar();return}
+  if(estado==='pensando'){if(ctrl)ctrl.abort('cancelado');return}
   if(estado==='escuchando'){activo=false;try{rec.stop()}catch(e){}return}
   activo=true;escuchar();
 });

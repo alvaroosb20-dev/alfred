@@ -91,7 +91,8 @@ export default async function handler(req, res) {
   const conversacion = [...mensajes];
 
   try {
-    for (let vuelta = 0; vuelta < 6; vuelta++) {
+    const inicio = Date.now();
+    for (let vuelta = 0; vuelta < 5 && Date.now() - inicio < 28000; vuelta++) {
       const r = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: {
@@ -101,7 +102,7 @@ export default async function handler(req, res) {
         },
         body: JSON.stringify({
           model: process.env.ALFRED_MODELO || 'claude-sonnet-5-5',
-          max_tokens: 900,
+          max_tokens: 600,
           system: `${SISTEMA}\nFecha y hora en Canarias: ${ahora}.`,
           messages: conversacion,
           tools: herramientas
@@ -126,7 +127,10 @@ export default async function handler(req, res) {
         const resultados = [];
         for (const u of usos) {
           let contenido, error = false;
-          try { contenido = JSON.stringify(await ejecutoras[u.name](u.input || {})); }
+          try {
+            const limite = new Promise((_, rej) => setTimeout(() => rej(new Error('el correo tardó demasiado')), 15000));
+            contenido = JSON.stringify(await Promise.race([ejecutoras[u.name](u.input || {}), limite]));
+          }
           catch (e) {
             error = true;
             contenido = /auth|credential|login/i.test(String(e?.message || e?.responseText || ''))
