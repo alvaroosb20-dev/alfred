@@ -13,7 +13,8 @@ export default async function handler(req, res) {
   const texto = String(req.body?.texto || '').slice(0, 2500).trim();
   if (!texto) return res.status(400).json({ error: 'Sin texto' });
 
-  const voz = process.env.ELEVENLABS_VOICE_ID || 'wym3FKcBifj7JI0qmZjy';
+  // Voz de Alfred. Para usar la de la librería (wym3FKcBifj7JI0qmZjy) hace falta plan de pago: ponla en ELEVENLABS_VOICE_ID.
+  const voz = process.env.ELEVENLABS_VOICE_ID || 'nPczCjzI2devNBz1zQrb';
   // Voz por defecto de ElevenLabs, permitida en el plan gratis (por si la elegida es de la librería)
   const respaldo = process.env.ELEVENLABS_VOICE_RESPALDO || 'nPczCjzI2devNBz1zQrb';
 

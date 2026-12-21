@@ -33,14 +33,12 @@ h1 span{color:var(--acc)}
 .cap p{color:var(--dim);margin:0;max-width:340px}
 .cap input{width:min(320px,100%);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:16px}
 .big{background:var(--acc);color:#03080f;border:0;border-radius:30px;min-height:54px;padding:0 30px;font:600 18px "Space Grotesk",sans-serif}
-#vsel{background:var(--card);border:1px solid var(--line);border-radius:12px;min-height:40px;padding:0 8px;font-size:14px;max-width:46vw}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <header>
   <h1>Alfred<span>.</span></h1>
-  <select id="vsel" aria-label="Voz"></select>
 </header>
 <div class="stage">
   <canvas id="orb" aria-hidden="true"></canvas>
@@ -97,12 +95,9 @@ function setEstado(e,t){estado=e;$('estado').textContent=t||TXT[e]}
 /* ---------- Voz (hablar) ---------- */
 const SS=window.speechSynthesis;
 const vocesES=()=>SS?SS.getVoices().filter(v=>/^es/i.test(v.lang)):[];
-let vsel='';try{vsel=localStorage.getItem('alfred_voz')||''}catch(e){}
-function llenarVoces(){const s=$('vsel'),vs=vocesES();if(!vs.length)return;
-  if(!vs.some(v=>v.name===vsel)){const j=vs.find(v=>/Jorge/i.test(v.name)&&/Mejorad|Enhanced|Premium/i.test(v.name))||vs.find(v=>/Jorge/i.test(v.name))||vs.find(v=>v.lang==='es-ES')||vs[0];vsel=j.name}
-  s.textContent='';for(const v of vs)s.add(new Option(v.name+(v.lang==='es-ES'?'':' · '+v.lang),v.name,false,v.name===vsel))}
+let vsel='';
+function llenarVoces(){const vs=vocesES();const v=vs.find(x=>x.lang==='es-ES')||vs[0];vsel=v?v.name:''}
 if(SS){llenarVoces();SS.onvoiceschanged=llenarVoces}
-$('vsel').onchange=e=>{vsel=e.target.value;try{localStorage.setItem('alfred_voz',vsel)}catch(_){}hablar('A sus órdenes, Álvaro.')};
 function vozIphone(t){return new Promise(res=>{
   if(!SS)return res();SS.cancel();
   const u=new SpeechSynthesisUtterance(t);u.lang='es-ES';const v=vocesES().find(x=>x.name===vsel);if(v)u.voice=v;u.rate=1.03;
