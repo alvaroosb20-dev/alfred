@@ -102,11 +102,31 @@ function llenarVoces(){const s=$('vsel'),vs=vocesES();if(!vs.length)return;
   s.textContent='';for(const v of vs)s.add(new Option(v.name+(v.lang==='es-ES'?'':' · '+v.lang),v.name,false,v.name===vsel))}
 if(SS){llenarVoces();SS.onvoiceschanged=llenarVoces}
 $('vsel').onchange=e=>{vsel=e.target.value;try{localStorage.setItem('alfred_voz',vsel)}catch(_){}hablar('A sus órdenes, Álvaro.')};
-function hablar(t){return new Promise(res=>{
+function vozIphone(t){return new Promise(res=>{
   if(!SS)return res();SS.cancel();
   const u=new SpeechSynthesisUtterance(t);u.lang='es-ES';const v=vocesES().find(x=>x.name===vsel);if(v)u.voice=v;u.rate=1.03;
   u.onend=u.onerror=()=>res();setEstado('hablando');SS.speak(u);
 })}
+/* Voz realista (ElevenLabs a través de /api/voz). Si no hay clave, usa la del iPhone. */
+const player=new Audio();player.playsInline=true;
+let realista=true,urlAudio=null;
+const SILENCIO='data:audio/mp3;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4Ljc2LjEwMAAAAAAAAAAAAAAA//tQxAADB8AhSmxhIIEVCSiJrDCQBTcu3UrAIwUdkRgQbFAZC1CQEwTJ9mjRvBA4UOLD8nKVOWfh+UlK3z/177OXrfOdKl7pyn3Xf//WreyTRUoAWgBgkOAGbZHBgG1OF6zM82DWbZaUmMBptgQhGjsyYqc9ae9XFz280948NMBWInljyzsNRFLPWdnZGWrddDsjK1unuSrVN9jJsK8KuQtQCtMBjCEtImISdNKJOopIpBFpNSMbIHCSRpRR5iakjTiyzLhchUUBwCgyKiweBv/7UsQbg8isVNoMPMjAAAA0gAAABEVFGmgqK////9bP/6XCykxBTUUzLjEwMKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
+function desbloquearAudio(){try{player.src=SILENCIO;const p=player.play();p&&p.catch(()=>{})}catch(e){}}
+async function hablar(t){
+  if(realista){
+    try{
+      setEstado('hablando');
+      const r=await fetch('/api/voz',{method:'POST',headers:{'content-type':'application/json','x-alfred-clave':clave},body:JSON.stringify({texto:t})});
+      if(r.status===501){realista=false;return vozIphone(t)}
+      if(!r.ok)throw new Error('voz');
+      const b=await r.blob();if(urlAudio)URL.revokeObjectURL(urlAudio);urlAudio=URL.createObjectURL(b);
+      await new Promise((res,rej)=>{player.onended=()=>res();player.onerror=()=>rej();player.onpause=()=>{if(!player.ended)res()};player.src=urlAudio;player.play().catch(rej)});
+      return;
+    }catch(e){return vozIphone(t)}
+  }
+  return vozIphone(t);
+}
+function callar(){try{player.pause()}catch(e){}SS&&SS.cancel()}
 
 /* ---------- Oído (escuchar) ---------- */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -144,16 +164,16 @@ async function preguntar(t){
 
 /* ---------- Controles ---------- */
 cv.addEventListener('click',()=>{
-  if(estado==='hablando'){SS&&SS.cancel();return}
+  if(estado==='hablando'){callar();return}
   if(estado==='escuchando'){activo=false;try{rec.stop()}catch(e){}return}
   activo=true;escuchar();
 });
 $('empezar').addEventListener('click',()=>{
-  $('inicio').hidden=true;activo=true;llenarVoces();
-  if(SS){const u=new SpeechSynthesisUtterance('A sus órdenes, Álvaro.');u.lang='es-ES';const v=vocesES().find(x=>x.name===vsel);if(v)u.voice=v;
-    u.onend=()=>{setEstado('idle');escuchar()};setEstado('hablando');SS.speak(u)}else escuchar();
+  $('inicio').hidden=true;activo=true;llenarVoces();desbloquearAudio();
+  try{if(SS){const u=new SpeechSynthesisUtterance(' ');u.volume=0;SS.speak(u)}}catch(e){}
+  hablar('A sus órdenes, Álvaro.').then(()=>{setEstado('idle');escuchar()});
 });
-$('guardarClave').addEventListener('click',()=>{clave=$('clave').value.trim();try{localStorage.setItem('alfred_clave',clave)}catch(e){}$('login').hidden=true;activo=true;escuchar()});
+$('guardarClave').addEventListener('click',()=>{desbloquearAudio();clave=$('clave').value.trim();try{localStorage.setItem('alfred_clave',clave)}catch(e){}$('login').hidden=true;activo=true;escuchar()});
 setEstado('idle');
 }
 </script>

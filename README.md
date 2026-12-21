@@ -12,6 +12,14 @@ Asistente personal de voz tipo JARVIS. Le hablas, te responde con voz y vuelve a
 4. Abre la web en **Safari**, pulsa Empezar y permite el micrófono. La primera vez te pedirá la `ALFRED_CLAVE`.
 5. Compartir → **Añadir a pantalla de inicio** para tenerlo como app.
 
+## Voz realista (ElevenLabs)
+
+1. Crea cuenta en elevenlabs.io → Developers / API Keys → crea una clave.
+2. En Vercel añade `ELEVENLABS_API_KEY` (Secret) y haz Redeploy.
+3. Opcional: elige una voz en la Voice Library de ElevenLabs (filtra por español), copia su Voice ID y ponlo en `ELEVENLABS_VOICE_ID`.
+
+Sin esa clave, Alfred usa la voz del iPhone.
+
 ## Abrirlo con «Oye Siri, Alfred»
 
 App Atajos → Nuevo atajo → acción **Abrir URL** con la dirección de tu Alfred → nómbralo «Alfred».
