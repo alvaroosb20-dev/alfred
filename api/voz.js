@@ -14,24 +14,31 @@ export default async function handler(req, res) {
   if (!texto) return res.status(400).json({ error: 'Sin texto' });
 
   const voz = process.env.ELEVENLABS_VOICE_ID || 'wym3FKcBifj7JI0qmZjy';
+  // Voz por defecto de ElevenLabs, permitida en el plan gratis (por si la elegida es de la librería)
+  const respaldo = process.env.ELEVENLABS_VOICE_RESPALDO || 'nPczCjzI2devNBz1zQrb';
+
+  const pedir = id => fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(id)}?output_format=mp3_44100_128`, {
+    method: 'POST',
+    headers: { 'xi-api-key': process.env.ELEVENLABS_API_KEY, 'content-type': 'application/json', accept: 'audio/mpeg' },
+    body: JSON.stringify({
+      text: texto,
+      model_id: process.env.ELEVENLABS_MODELO || 'eleven_multilingual_v2',
+      voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.2, use_speaker_boost: true }
+    })
+  });
+  const error = async r => { try { const d = await r.json(); return String(d?.detail?.message || d?.detail || 'Error de ElevenLabs'); } catch (e) { return 'Error de ElevenLabs'; } };
+
   try {
-    const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voz)}?output_format=mp3_44100_128`, {
-      method: 'POST',
-      headers: {
-        'xi-api-key': process.env.ELEVENLABS_API_KEY,
-        'content-type': 'application/json',
-        accept: 'audio/mpeg'
-      },
-      body: JSON.stringify({
-        text: texto,
-        model_id: process.env.ELEVENLABS_MODELO || 'eleven_multilingual_v2',
-        voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.2, use_speaker_boost: true }
-      })
-    });
+    let r = await pedir(voz);
     if (!r.ok) {
-      let msg = 'Error de ElevenLabs';
-      try { const d = await r.json(); msg = d?.detail?.message || d?.detail || msg; } catch (e) {}
-      return res.status(502).json({ error: String(msg) });
+      const msg = await error(r);
+      if (/library voices|upgrade/i.test(msg) && respaldo !== voz) {
+        r = await pedir(respaldo);
+        if (!r.ok) return res.status(502).json({ error: await error(r) });
+        res.setHeader('x-alfred-voz', 'respaldo');
+      } else {
+        return res.status(502).json({ error: msg });
+      }
     }
     const audio = Buffer.from(await r.arrayBuffer());
     res.setHeader('content-type', 'audio/mpeg');
