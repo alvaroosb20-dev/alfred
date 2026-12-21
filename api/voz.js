@@ -13,7 +13,7 @@ export default async function handler(req, res) {
   const texto = String(req.body?.texto || '').slice(0, 2500).trim();
   if (!texto) return res.status(400).json({ error: 'Sin texto' });
 
-  const voz = process.env.ELEVENLABS_VOICE_ID || 'pNInz6obpgDQGcFmaJgB';
+  const voz = process.env.ELEVENLABS_VOICE_ID || 'wym3FKcBifj7JI0qmZjy';
   try {
     const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voz)}?output_format=mp3_44100_128`, {
       method: 'POST',
