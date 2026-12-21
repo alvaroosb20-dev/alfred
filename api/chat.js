@@ -1,3 +1,5 @@
+import { correoActivo, buscarCorreos, leerCorreo } from '../lib/correo.js';
+
 // Alfred — cerebro en el servidor (Vercel). La clave de Anthropic nunca llega al móvil.
 // Variables de entorno en Vercel:
 //   ANTHROPIC_API_KEY  -> tu clave de la API de Claude (console.anthropic.com)
@@ -8,6 +10,8 @@ Contexto de Álvaro: freelance de Santa Cruz de Tenerife. Vende páginas web a n
 Formato: todo lo que escribes se lee en voz alta. Responde breve y natural, como en una conversación (normalmente 1 a 4 frases). Nada de markdown, asteriscos, listas, emojis ni enlaces. Si algo no lo sabes o no puedes hacerlo, dilo claro y corto.
 Acciones en el iPhone: si Álvaro te pide abrir una app, llamar, mandar un WhatsApp, ir a un sitio, abrir una web o algo que haga un atajo suyo (alarmas, temporizadores, recordatorios, llamar a un contacto por su nombre), usa la herramienta que toque y además di en una frase corta lo que vas a hacer (por ejemplo «Abriendo WhatsApp»).
 Sus atajos de la app Atajos: «Alfred Alarma» (entrada: la hora, p. ej. 07:30), «Alfred Temporizador» (entrada: minutos), «Alfred Recordatorio» (entrada: el texto del recordatorio), «Alfred Llamar» (entrada: nombre del contacto). Úsalos con la herramienta atajo. Si pide otro atajo por su nombre, lánzalo con ese nombre.
+Correo: si tienes las herramientas correo_buscar y correo_leer, úsalas cuando pregunte por emails, clientes, pedidos o mensajes de correo. Busca primero y lee los que importen antes de resumir. Al resumir correos, di quién y de qué va en pocas palabras; no leas direcciones de email en voz alta salvo que te lo pida. Si no tienes esas herramientas, dile que falta conectar el correo en Vercel.
+WhatsApp: no puedes leer sus chats de WhatsApp; solo puedes abrir WhatsApp con un mensaje preparado.
 Para llamar o escribir por WhatsApp con un número, usa llamar o whatsapp. Si solo te da un nombre de persona para llamar, usa el atajo «Alfred Llamar». Para WhatsApp a alguien sin número, abre WhatsApp con el texto preparado y sin número.`;
 
 const APPS = {
@@ -31,6 +35,19 @@ const HERRAMIENTAS = [
   { name: 'atajo', description: 'Ejecuta un atajo de la app Atajos del iPhone por su nombre, con una entrada de texto opcional.',
     input_schema: { type: 'object', properties: { nombre: { type: 'string' }, entrada: { type: 'string' } }, required: ['nombre'] } }
 ];
+
+const HERRAMIENTAS_CORREO = [
+  { name: 'correo_buscar', description: 'Busca correos en la bandeja de entrada de Gmail de Álvaro. Devuelve id, remitente, asunto, fecha y si está leído.',
+    input_schema: { type: 'object', properties: {
+      sin_leer: { type: 'boolean', description: 'Solo no leídos' },
+      dias: { type: 'integer', description: 'Cuántos días hacia atrás (por defecto 3, máximo 60)' },
+      de: { type: 'string', description: 'Parte del remitente (nombre o email)' },
+      texto: { type: 'string', description: 'Palabra que aparezca en el correo' },
+      max: { type: 'integer', description: 'Máximo de correos (por defecto 8, máximo 15)' } } } },
+  { name: 'correo_leer', description: 'Lee el contenido de un correo por su id.',
+    input_schema: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] } }
+];
+const ejecutoras = { correo_buscar: buscarCorreos, correo_leer: leerCorreo };
 
 function accionDesde(t) {
   const e = encodeURIComponent, i = t.input || {};
@@ -70,29 +87,60 @@ export default async function handler(req, res) {
 
   const ahora = new Date().toLocaleString('es-ES', { timeZone: 'Atlantic/Canary', dateStyle: 'full', timeStyle: 'short' });
 
+  const herramientas = correoActivo() ? [...HERRAMIENTAS, ...HERRAMIENTAS_CORREO] : HERRAMIENTAS;
+  const conversacion = [...mensajes];
+
   try {
-    const r = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-api-key': process.env.ANTHROPIC_API_KEY,
-        'anthropic-version': '2023-06-01'
-      },
-      body: JSON.stringify({
-        model: process.env.ALFRED_MODELO || 'claude-sonnet-5-5',
-        max_tokens: 700,
-        system: `${SISTEMA}\nFecha y hora en Canarias: ${ahora}.`,
-        messages: mensajes,
-        tools: HERRAMIENTAS
-      })
-    });
-    const data = await r.json();
-    if (!r.ok) return res.status(502).json({ error: data?.error?.message || 'Error de la API' });
-    const bloques = data.content || [];
-    const herramienta = bloques.find(b => b.type === 'tool_use');
-    const accion = herramienta ? accionDesde(herramienta) : null;
-    const texto = bloques.filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
-    return res.status(200).json({ texto: texto || (accion ? 'Hecho.' : 'No tengo respuesta para eso.'), accion });
+    for (let vuelta = 0; vuelta < 6; vuelta++) {
+      const r = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': process.env.ANTHROPIC_API_KEY,
+          'anthropic-version': '2023-06-01'
+        },
+        body: JSON.stringify({
+          model: process.env.ALFRED_MODELO || 'claude-sonnet-5-5',
+          max_tokens: 900,
+          system: `${SISTEMA}\nFecha y hora en Canarias: ${ahora}.`,
+          messages: conversacion,
+          tools: herramientas
+        })
+      });
+      const data = await r.json();
+      if (!r.ok) return res.status(502).json({ error: data?.error?.message || 'Error de la API' });
+
+      const bloques = data.content || [];
+      const texto = bloques.filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
+      const usos = bloques.filter(b => b.type === 'tool_use');
+
+      // Acción en el iPhone (abrir app, llamar...): se responde ya y la ejecuta el móvil.
+      const accionUso = usos.find(u => !ejecutoras[u.name]);
+      if (accionUso) {
+        const accion = accionDesde(accionUso);
+        return res.status(200).json({ texto: texto || (accion ? 'Hecho.' : 'No he podido hacerlo.'), accion });
+      }
+      // Herramientas del servidor (correo): se ejecutan y Claude sigue.
+      if (usos.length) {
+        conversacion.push({ role: 'assistant', content: bloques });
+        const resultados = [];
+        for (const u of usos) {
+          let contenido, error = false;
+          try { contenido = JSON.stringify(await ejecutoras[u.name](u.input || {})); }
+          catch (e) {
+            error = true;
+            contenido = /auth|credential|login/i.test(String(e?.message || e?.responseText || ''))
+              ? 'Gmail rechazó el acceso: revisa GMAIL_USER y GMAIL_APP_PASSWORD en Vercel.'
+              : 'No pude acceder al correo: ' + String(e?.message || 'error');
+          }
+          resultados.push({ type: 'tool_result', tool_use_id: u.id, content: contenido, is_error: error });
+        }
+        conversacion.push({ role: 'user', content: resultados });
+        continue;
+      }
+      return res.status(200).json({ texto: texto || 'No tengo respuesta para eso.', accion: null });
+    }
+    return res.status(200).json({ texto: 'Me he liado buscando. Pregúntamelo de otra forma.', accion: null });
   } catch (e) {
     return res.status(502).json({ error: 'No pude contactar con Claude' });
   }

@@ -43,3 +43,13 @@ Atajos que entiende (créalos en la app Atajos con estos nombres exactos, usando
 - **Alfred Llamar**: busca el contacto por nombre y lo llama.
 
 También puedes decirle «ejecuta el atajo X» con cualquier otro atajo tuyo.
+
+## Correo (Gmail, solo lectura)
+
+1. Activa la verificación en dos pasos en tu cuenta de Google.
+2. Entra en myaccount.google.com/apppasswords, crea una contraseña de aplicación llamada «Alfred» y cópiala (16 letras).
+3. En Vercel añade `GMAIL_USER` (tu email) y `GMAIL_APP_PASSWORD` (esa contraseña), las dos como Secret, y haz Redeploy.
+
+Alfred puede buscar y leer correos de la bandeja de entrada. No borra, no envía y no marca nada como leído.
+
+WhatsApp no tiene forma oficial de leer chats personales: Alfred solo puede abrir WhatsApp con un mensaje preparado.
