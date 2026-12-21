@@ -1,6 +1,6 @@
 # Alfred
 
-Asistente personal de voz tipo JARVIS. Le hablas, te responde con voz y vuelve a escucharte.
+Asistente personal de voz tipo JARVIS. Le hablas, te responde con voz y vuelve a escucharte. Escucha grabando tu voz y transcribiéndola con ElevenLabs (Scribe), así que necesita `ELEVENLABS_API_KEY`.
 
 ## Puesta en marcha (desde el iPhone)
 

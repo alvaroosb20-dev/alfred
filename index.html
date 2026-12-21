@@ -132,39 +132,71 @@ async function hablar(t){
 function callar(){try{player.pause()}catch(e){}SS&&SS.cancel()}
 
 /* ---------- Oído (escuchar) ----------
-   iOS solo deja ENCENDER el micro con un toque. Por eso se enciende una vez
-   y se queda encendido toda la conversación; mientras Alfred piensa o habla,
-   lo que oye se ignora. */
-const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-let rec=null,micOn=false,desde=0,total=0,silencio=null;
-function textoDesde(e){let s='';for(let i=desde;i<e.results.length;i++)s+=e.results[i][0].transcript+' ';return s.trim()}
-function arrancarMic(){
-  if(!SR){setEstado('idle','Este navegador no entiende la voz. Ábrelo en Safari.');return false}
+   El micro se abre una vez (con el toque de Empezar) y se queda abierto.
+   Alfred detecta cuándo hablas y cuándo te callas, graba esa frase y la
+   transcribe en el servidor (ElevenLabs). Mientras piensa o habla, no graba. */
+let stream=null,actx=null,analyser=null,buf=null,micOn=false;
+let grab=null,trozos=[],hablo=false,ultimaVoz=0,inicioVoz=0,inicioGrab=0,piso=0.01,nivel=0;
+const MIME=['audio/mp4','audio/webm;codecs=opus','audio/webm','audio/ogg'].find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported(t))||'';
+async function arrancarMic(){
   if(micOn)return true;
-  rec=new SR();rec.lang='es-ES';rec.interimResults=true;rec.continuous=true;
-  desde=0;total=0;
-  rec.onresult=e=>{
-    total=e.results.length;
-    if(estado!=='escuchando'){desde=total;return} /* ignora su propia voz y ruidos */
-    const t=textoDesde(e);if(!t)return;
-    $('oido').textContent=t;ampT=0.12;
-    clearTimeout(silencio);
-    silencio=setTimeout(()=>{if(estado!=='escuchando')return;desde=total;preguntar(t)},1300);
-  };
-  rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){activo=false;micOn=false;setEstado('idle','Permite el micrófono en Ajustes > Safari > Micrófono')}};
-  rec.onend=()=>{micOn=false;clearTimeout(silencio);
-    if(!activo)return;
-    try{rec.start();micOn=true}catch(e){} /* iOS a veces no deja reabrirlo sin toque */
-    setTimeout(()=>{if(!micOn&&activo){setEstado('idle','Toca la pantalla para seguir hablando');$('tocar').hidden=false}},400);
-  };
-  try{rec.start();micOn=true;return true}catch(e){return false}
+  if(!navigator.mediaDevices||!window.MediaRecorder){setEstado('idle','Este navegador no puede grabar. Usa Safari actualizado.');return false}
+  try{
+    actx=actx||new (window.AudioContext||window.webkitAudioContext)();
+    if(actx.state==='suspended')await actx.resume();
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+  }catch(e){activo=false;setEstado('idle','Permite el micrófono: Ajustes > Safari > Micrófono');return false}
+  const src=actx.createMediaStreamSource(stream);analyser=actx.createAnalyser();analyser.fftSize=1024;src.connect(analyser);
+  buf=new Float32Array(analyser.fftSize);micOn=true;
+  stream.getAudioTracks()[0].addEventListener('ended',()=>{micOn=false;$('tocar').hidden=false;setEstado('idle','Toca para seguir hablando')});
+  vigilar();return true;
+}
+function nuevaGrabacion(){
+  try{if(grab&&grab.state!=='inactive'){grab.onstop=null;grab.stop()}}catch(e){}
+  trozos=[];hablo=false;
+  grab=new MediaRecorder(stream,MIME?{mimeType:MIME}:undefined);
+  grab.ondataavailable=e=>{if(e.data&&e.data.size)trozos.push(e.data)};
+  grab.start(250);inicioGrab=performance.now();
+}
+function vigilar(){
+  if(!micOn)return;
+  analyser.getFloatTimeDomainData(buf);let s=0;for(let i=0;i<buf.length;i++)s+=buf[i]*buf[i];
+  nivel=Math.sqrt(s/buf.length);
+  const ahora=performance.now(),umbral=Math.max(0.015,piso*3.2);
+  if(estado==='escuchando'){
+    ampT=Math.max(ampT,Math.min(0.25,nivel*3));
+    if(nivel>umbral){if(!hablo&&!inicioVoz)inicioVoz=ahora;if(!hablo&&ahora-inicioVoz>180){hablo=true;$('oido').textContent='…'}ultimaVoz=ahora}
+    else{inicioVoz=0;if(!hablo)piso=piso*0.97+nivel*0.03}
+    if(hablo&&(ahora-ultimaVoz>1100||ahora-inicioGrab>20000))terminarFrase();
+    else if(!hablo&&ahora-inicioGrab>15000)nuevaGrabacion(); /* descarta silencio largo */
+  }
+  setTimeout(vigilar,50);
+}
+function terminarFrase(){
+  const g=grab;if(!g)return;hablo=false;setEstado('pensando');$('oido').textContent='';
+  g.onstop=()=>{const blob=new Blob(trozos,{type:g.mimeType||MIME||'audio/mp4'});transcribir(blob)};
+  try{g.stop()}catch(e){transcribir(new Blob(trozos))}
+  grab=null;
+}
+async function transcribir(blob){
+  try{
+    const b64=await new Promise((ok,ko)=>{const fr=new FileReader();fr.onload=()=>ok(String(fr.result).split(',')[1]||'');fr.onerror=ko;fr.readAsDataURL(blob)});
+    const r=await fetch('/api/oido',{method:'POST',headers:{'content-type':'application/json','x-alfred-clave':clave},body:JSON.stringify({audio:b64,tipo:blob.type})});
+    if(r.status===401){activo=false;setEstado('idle','Falta la clave');$('login').hidden=false;return}
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok){$('resp').textContent='No te he entendido: '+(d.error||r.status);setEstado('idle');escuchar();return}
+    const t=(d.texto||'').trim();
+    if(!t||t.length<2){setEstado('idle');escuchar();return}
+    $('oido').textContent=t;preguntar(t);
+  }catch(e){$('resp').textContent='No te he entendido: sin conexión';setEstado('idle');escuchar()}
 }
 function escuchar(){
-  if(ocupado)return;
-  if(!micOn){$('tocar').hidden=false;setEstado('idle','Toca la pantalla para seguir hablando');return}
-  desde=total;$('oido').textContent='';setEstado('escuchando');
+  if(ocupado||!activo)return;
+  if(!micOn){$('tocar').hidden=false;setEstado('idle','Toca para seguir hablando');return}
+  $('oido').textContent='';nuevaGrabacion();setEstado('escuchando');
 }
-function pararMic(){activo=false;clearTimeout(silencio);try{rec&&rec.stop()}catch(e){}micOn=false;setEstado('idle')}
+function pararMic(){activo=false;try{grab&&grab.state!=='inactive'&&grab.stop()}catch(e){}grab=null;
+  try{stream&&stream.getTracks().forEach(t=>t.stop())}catch(e){}micOn=false;setEstado('idle')}
 
 /* ---------- Cerebro ---------- */
 let clave='';try{clave=localStorage.getItem('alfred_clave')||''}catch(e){}
@@ -203,7 +235,7 @@ function ejecutar(a){
   setTimeout(()=>{location.href=a.url},150);
 }
 $('accion').addEventListener('click',()=>{$('accion').hidden=true});
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!micOn){setEstado('idle','Toca para seguir hablando');$('tocar').hidden=false}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&(!micOn||(actx&&actx.state!=='running'))){micOn=false;setEstado('idle','Toca para seguir hablando');$('tocar').hidden=false}});
 
 /* ---------- Controles ---------- */
 $('tocar').addEventListener('click',()=>{$('tocar').hidden=true;desbloquearAudio();activo=true;arrancarMic();escuchar()});
@@ -211,15 +243,15 @@ cv.addEventListener('click',()=>{
   if(estado==='hablando'){callar();return}
   if(estado==='pensando'){if(ctrl)ctrl.abort('cancelado');return}
   if(estado==='escuchando'){pararMic();return}
-  activo=true;arrancarMic();escuchar();
+  activo=true;arrancarMic().then(ok=>{if(ok)escuchar()});
 });
 $('empezar').addEventListener('click',()=>{
   $('inicio').hidden=true;activo=true;llenarVoces();desbloquearAudio();
   try{if(SS){const u=new SpeechSynthesisUtterance(' ');u.volume=0;SS.speak(u)}}catch(e){}
-  arrancarMic();
-  hablar('A sus órdenes, Álvaro.').then(()=>{setEstado('idle');escuchar()});
+  const mic=arrancarMic();
+  hablar('A sus órdenes, Álvaro.').then(()=>mic).then(ok=>{setEstado('idle');if(ok)escuchar()});
 });
-$('guardarClave').addEventListener('click',()=>{desbloquearAudio();clave=$('clave').value.trim();try{localStorage.setItem('alfred_clave',clave)}catch(e){}$('login').hidden=true;activo=true;arrancarMic();escuchar()});
+$('guardarClave').addEventListener('click',()=>{desbloquearAudio();clave=$('clave').value.trim();try{localStorage.setItem('alfred_clave',clave)}catch(e){}$('login').hidden=true;activo=true;arrancarMic().then(ok=>{if(ok)escuchar()})});
 setEstado('idle');
 }
 </script>
